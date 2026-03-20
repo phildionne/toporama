@@ -66,6 +66,9 @@ LINE_HALO_WIDTH_PX = 6
 LINE_CORE_WIDTH_PX = 3
 LINE_HALO_COLOR = [255, 255, 255, 255]
 LINE_CORE_COLOR = [214, 40, 40, 255]
+INDEX_AOI_OUTLINE_WIDTH_PX = 2
+INDEX_AOI_OUTLINE_COLOR = [0, 0, 0, 255]
+INDEX_AOI_FILL_COLOR = [0, 0, 0, 0]
 
 
 class ToporamaError(RuntimeError):
@@ -190,6 +193,16 @@ class LineOverlay:
         }
 
 
+@dataclass(frozen=True)
+class AOIOverlay:
+    feature_collection_layers: tuple[dict[str, Any], ...]
+
+    def as_dict(self) -> dict[str, Any]:
+        return {
+            "injectedIntoWebMap": bool(self.feature_collection_layers),
+        }
+
+
 def fetch_json(url: str, params: dict[str, Any] | None = None, *, method: str = "GET") -> dict[str, Any]:
     encoded_params = urllib.parse.urlencode(params or {}, doseq=True).encode("utf-8")
     if method.upper() == "GET":
@@ -291,6 +304,13 @@ def resolve_snrc(snrc: str) -> dict[str, Any]:
         "extent": extent,
         "geometry": feature.get("geometry"),
     }
+
+
+def derive_index_context_snrc(resolved_snrc: dict[str, Any]) -> dict[str, Any]:
+    identif = resolved_snrc["identif"]
+    if resolved_snrc["layerId"] == 2:
+        return resolved_snrc
+    return resolve_snrc(identif[:4])
 
 
 def scale_denominator_for_layer(layer_id: int) -> int:
@@ -748,6 +768,72 @@ def _make_polyline_feature_collection_layer(
     }
 
 
+def _make_polygon_feature_collection_layer(
+    rings: list[list[list[float]]],
+    *,
+    layer_id: str,
+    title: str,
+    outline_color: list[int],
+    outline_width_px: int,
+    fill_color: list[int],
+) -> dict[str, Any]:
+    features = [
+        {
+            "geometry": {
+                "rings": [ring],
+                "spatialReference": SPATIAL_REFERENCE,
+            },
+            "attributes": {"OBJECTID": index},
+        }
+        for index, ring in enumerate(rings, start=1)
+    ]
+    return {
+        "id": layer_id,
+        "title": title,
+        "opacity": 1,
+        "minScale": 0,
+        "maxScale": 0,
+        "featureCollection": {
+            "layers": [
+                {
+                    "layerDefinition": {
+                        "name": title,
+                        "geometryType": "esriGeometryPolygon",
+                        "objectIdField": "OBJECTID",
+                        "fields": [
+                            {
+                                "name": "OBJECTID",
+                                "type": "esriFieldTypeOID",
+                                "alias": "OBJECTID",
+                            }
+                        ],
+                        "drawingInfo": {
+                            "renderer": {
+                                "type": "simple",
+                                "symbol": {
+                                    "type": "esriSFS",
+                                    "style": "esriSFSSolid",
+                                    "color": fill_color,
+                                    "outline": {
+                                        "type": "esriSLS",
+                                        "style": "esriSLSSolid",
+                                        "color": outline_color,
+                                        "width": outline_width_px,
+                                    },
+                                },
+                            }
+                        },
+                    },
+                    "featureSet": {
+                        "geometryType": "esriGeometryPolygon",
+                        "features": features,
+                    },
+                }
+            ]
+        },
+    }
+
+
 def build_line_overlay(source_path: Path, extent: dict[str, Any]) -> LineOverlay:
     input_parts, accepted_geometry_types = load_geojson_line_parts(source_path)
     transformed_parts = transform_line_parts(
@@ -787,6 +873,28 @@ def build_line_overlay(source_path: Path, extent: dict[str, Any]) -> LineOverlay
     )
 
 
+def build_aoi_overlay(extent: dict[str, Any]) -> AOIOverlay:
+    ring = [
+        [extent["xmin"], extent["ymin"]],
+        [extent["xmin"], extent["ymax"]],
+        [extent["xmax"], extent["ymax"]],
+        [extent["xmax"], extent["ymin"]],
+        [extent["xmin"], extent["ymin"]],
+    ]
+    return AOIOverlay(
+        feature_collection_layers=(
+            _make_polygon_feature_collection_layer(
+                [ring],
+                layer_id="gcviz-symbol",
+                title="AOI Overlay",
+                outline_color=INDEX_AOI_OUTLINE_COLOR,
+                outline_width_px=INDEX_AOI_OUTLINE_WIDTH_PX,
+                fill_color=INDEX_AOI_FILL_COLOR,
+            ),
+        )
+    )
+
+
 def build_web_map_json(
     extent: dict[str, Any],
     *,
@@ -794,8 +902,11 @@ def build_web_map_json(
     height: int,
     dpi: int,
     line_overlay: LineOverlay | None = None,
+    overlay_layers: tuple[dict[str, Any], ...] | None = None,
 ) -> dict[str, Any]:
-    overlay_layers = line_overlay.feature_collection_layers if line_overlay else ()
+    resolved_overlay_layers = overlay_layers
+    if resolved_overlay_layers is None:
+        resolved_overlay_layers = line_overlay.feature_collection_layers if line_overlay else ()
     return {
         "mapOptions": {
             "showAttribution": False,
@@ -829,8 +940,8 @@ def build_web_map_json(
                 "transparentBackground": True,
                 "visibleLayers": TOPORAMA_THEME_LAYERS,
             },
-            overlay_layers[0]
-            if len(overlay_layers) > 0
+            resolved_overlay_layers[0]
+            if len(resolved_overlay_layers) > 0
             else {
                 "id": "gcviz-symbol",
                 "opacity": 1,
@@ -838,8 +949,8 @@ def build_web_map_json(
                 "maxScale": 0,
                 "featureCollection": {"layers": []},
             },
-            overlay_layers[1]
-            if len(overlay_layers) > 1
+            resolved_overlay_layers[1]
+            if len(resolved_overlay_layers) > 1
             else {
                 "id": "map1_holder_graphics",
                 "opacity": 1,

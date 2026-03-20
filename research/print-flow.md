@@ -72,6 +72,11 @@ The `Imprimer la carte` path appears to be a higher-level layout flow layered on
   - computes a fixed-scale extent from the SNRC sheet center
   - renders only the inner map frame through `MAP_ONLY`
   - composites the render onto a `2400 x 3150 @ 300 DPI` page
+- The local CLI can also optionally render a second `-index` artifact:
+  - context extent: full official 250K SNRC extent
+  - AOI highlight: the main page's fixed-scale `renderExtent`
+  - page furniture: simple title block, north arrow, bilingual copyright line
+  - no UTM rulers or scale bar
 - The local CLI can optionally inject a user-supplied GeoJSON line overlay into the `Web_Map_as_JSON` payload before the GPServer render.
   - accepted input CRS: EPSG `4326`
   - accepted geometry types: `LineString`, `MultiLineString`

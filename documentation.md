@@ -13,6 +13,7 @@ This document stays aligned with the current repo state.
   - use a shaded-relief Canada basemap at `15%` opacity under explicit Toporama thematic layers
   - omit the `vegetation` thematic layer from the default output style
   - accept an optional standard GeoJSON lon/lat line overlay in EPSG `4326` and render only the visible clipped portion on the final map
+  - optionally emit a sibling `-index` artifact that shows the current AOI on a 250K context map
   - draw UTM ruler ticks in the bottom and left margins with suffix-only labels
   - draw a compact metric scale bar in the bottom-right margin
   - draw a north arrow in the top-right margin
@@ -55,6 +56,8 @@ This document stays aligned with the current repo state.
 - `python scripts/toporama_print.py --snrc 031O/06 --format pdf --output artifacts/031O-06.pdf`
 - `python scripts/toporama_print.py --snrc 031O/06 --line-geojson example.geojson --format jpg --output /tmp/toporama-line-check.jpg`
 - `python scripts/toporama_print.py --snrc 031O/06 --line-geojson example.geojson --format pdf --output /tmp/toporama-line-check.pdf`
+- `python scripts/toporama_print.py --snrc 021M/15 --format jpg --output /tmp/021M-15.jpg --index-map`
+- `python scripts/toporama_print.py --snrc 021M/15 --format pdf --output /tmp/021M-15.pdf --index-map`
 
 ## Demo or acceptance recipes
 
@@ -68,6 +71,8 @@ This document stays aligned with the current repo state.
   - `python scripts/toporama_print.py --snrc 031O/06 --format jpg --output /tmp/out.jpg --dry-run`
 - Inspect the optional line overlay payload:
   - `python scripts/toporama_print.py --snrc 031O/06 --line-geojson example.geojson --format jpg --output /tmp/toporama-line-dryrun.jpg --dry-run`
+- Inspect the index-map payload:
+  - `python scripts/toporama_print.py --snrc 021M/15 --format jpg --output /tmp/021M-15.jpg --index-map --dry-run`
 - Compare [`artifacts/031O-06.jpg`](/Users/pdionne/Dev/toporama/artifacts/031O-06.jpg) against [`example.jpg`](/Users/pdionne/Dev/toporama/example.jpg) to judge remaining layout work.
 
 ## Repo structure overview
@@ -99,6 +104,7 @@ This document stays aligned with the current repo state.
   - compute a fixed-scale render extent from the SNRC sheet center
   - render only the inner map frame through the GPServer
   - optionally inject a clipped GeoJSON line overlay into the ArcGIS `featureCollection` operational layers with a white halo and red core
+  - optionally generate a sibling `-index` artifact using the parent 250K context extent and the main render extent as the highlighted AOI
   - composite onto a full printable page
   - draw margin-only UTM rulers after composition
 - Current default layer model:
@@ -129,6 +135,7 @@ This document stays aligned with the current repo state.
   - `031O` defaults to `1:250,000`
 - Current outputs are full-page `2400 x 3150 @ 300 DPI` JPGs and single-page `8 x 10.5 in` PDFs.
 - When `--line-geojson` is provided, only the portion intersecting the current fixed-scale map frame is rendered; the overlay does not change centering or scale.
+- When `--index-map` is provided, the CLI also emits `*-index.<ext>` with a 250K context map, one AOI rectangle, a simple title block, a north arrow, and the same copyright line.
 
 ## Troubleshooting
 

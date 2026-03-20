@@ -11,11 +11,13 @@ from PIL import Image, ImageDraw, ImageFont
 
 from toporama_common import (
     ToporamaError,
+    build_aoi_overlay,
     build_line_overlay,
     build_print_profile,
     build_utm_rulers,
     build_web_map_json,
     compute_render_extent,
+    derive_index_context_snrc,
     download_file,
     get_output_file_url,
     resolve_snrc,
@@ -59,6 +61,10 @@ def load_page_font(
         except OSError:
             continue
     return ImageFont.load_default()
+
+
+def derive_index_output_path(output_path: Path) -> Path:
+    return output_path.with_name(f"{output_path.stem}-index{output_path.suffix}")
 
 
 def scale_bar_config_for_scale(scale_denominator: int) -> dict[str, object]:
@@ -332,6 +338,88 @@ def build_north_indicator_layout(*, profile, font) -> dict[str, object]:
     }
 
 
+def build_index_north_indicator_layout(*, profile, font, title_block_layout: dict[str, object]) -> dict[str, object]:
+    draw = ImageDraw.Draw(Image.new("RGB", (1, 1), "white"))
+    edge_padding = max(12, int(round(profile.dpi * 0.04)))
+    north_label = "N"
+    north_bbox = draw.textbbox((0, 0), north_label, font=font)
+    north_width = north_bbox[2] - north_bbox[0]
+    north_height = north_bbox[3] - north_bbox[1]
+
+    title_left = title_block_layout["boundingBox"]["left"]
+    right_bound = max(profile.left_margin_px + 40, title_left - edge_padding)
+    left_bound = max(edge_padding, right_bound - max(42, int(round(profile.dpi * 0.18))))
+    center_x = (left_bound + right_bound) / 2
+    top_bound = edge_padding
+    bottom_bound = max(profile.top_margin_px - edge_padding, top_bound + north_height + 30)
+
+    north_text_x = center_x - north_width / 2
+    north_text_y = top_bound
+    arrow_tip_y = north_text_y + north_height + max(4, int(round(profile.dpi * 0.015)))
+    arrow_tail_y = bottom_bound
+    shaft_top_y = arrow_tip_y + max(8, int(round(profile.dpi * 0.03)))
+    head_half_width = max(7, int(round(profile.dpi * 0.025)))
+    head_base_y = shaft_top_y
+
+    return {
+        "label": north_label,
+        "textPosition": [north_text_x, north_text_y],
+        "shaft": [[center_x, shaft_top_y], [center_x, arrow_tail_y]],
+        "head": [
+            [center_x, arrow_tip_y],
+            [center_x - head_half_width, head_base_y],
+            [center_x + head_half_width, head_base_y],
+        ],
+        "boundingBox": {
+            "left": center_x - head_half_width,
+            "top": north_text_y,
+            "right": center_x + head_half_width,
+            "bottom": arrow_tail_y,
+        },
+    }
+
+
+def build_index_title_block_layout(*, profile, title_text: str, title_font, subtitle_font) -> dict[str, object]:
+    draw = ImageDraw.Draw(Image.new("RGB", (1, 1), "white"))
+    lines = [title_text, "Index des cartes"]
+    title_bbox = draw.textbbox((0, 0), lines[0], font=title_font)
+    subtitle_bbox = draw.textbbox((0, 0), lines[1], font=subtitle_font)
+    text_width = max(title_bbox[2] - title_bbox[0], subtitle_bbox[2] - subtitle_bbox[0])
+    title_height = title_bbox[3] - title_bbox[1]
+    subtitle_height = subtitle_bbox[3] - subtitle_bbox[1]
+    edge_padding = max(18, int(round(profile.dpi * 0.06)))
+    box_padding_x = max(18, int(round(profile.dpi * 0.06)))
+    box_padding_y = max(10, int(round(profile.dpi * 0.035)))
+    line_gap = max(6, int(round(profile.dpi * 0.02)))
+    box_width = min(
+        int(round(profile.width_px * 0.4)),
+        text_width + box_padding_x * 2,
+    )
+    box_height = title_height + subtitle_height + line_gap + box_padding_y * 2
+    left = profile.width_px - edge_padding - box_width
+    top = edge_padding
+    return {
+        "lines": lines,
+        "box": {
+            "left": left,
+            "top": top,
+            "right": left + box_width,
+            "bottom": top + box_height,
+        },
+        "titlePosition": [left + (box_width - (title_bbox[2] - title_bbox[0])) / 2, top + box_padding_y],
+        "subtitlePosition": [
+            left + (box_width - (subtitle_bbox[2] - subtitle_bbox[0])) / 2,
+            top + box_padding_y + title_height + line_gap,
+        ],
+        "boundingBox": {
+            "left": left,
+            "top": top,
+            "right": left + box_width,
+            "bottom": top + box_height,
+        },
+    }
+
+
 def build_copyright_layout(*, profile, font) -> dict[str, object]:
     draw = ImageDraw.Draw(Image.new("RGB", (1, 1), "white"))
     text_bbox = draw.textbbox((0, 0), CROWN_COPYRIGHT_TEXT, font=font)
@@ -386,6 +474,30 @@ def draw_north_indicator(page: Image.Image, north_indicator_layout: dict[str, ob
         width=line_width,
     )
     draw.polygon([tuple(point) for point in north_indicator_layout["head"]], fill="black")
+
+
+def draw_title_block(
+    page: Image.Image,
+    title_block_layout: dict[str, object],
+    *,
+    title_font,
+    subtitle_font,
+) -> None:
+    draw = ImageDraw.Draw(page)
+    box = title_block_layout["box"]
+    draw.rectangle(
+        [box["left"], box["top"], box["right"], box["bottom"]],
+        fill="white",
+        outline="black",
+        width=max(1, int(round(page.width / 1200))),
+    )
+    draw.text(tuple(title_block_layout["titlePosition"]), title_block_layout["lines"][0], fill="black", font=title_font)
+    draw.text(
+        tuple(title_block_layout["subtitlePosition"]),
+        title_block_layout["lines"][1],
+        fill="black",
+        font=subtitle_font,
+    )
 
 
 def draw_scale_bar(page: Image.Image, scale_bar_layout: dict[str, object], *, font) -> None:
@@ -455,6 +567,65 @@ def compose_page(
     raise ToporamaError(f"Unsupported output file extension {output_path.suffix}.")
 
 
+def compose_index_page(
+    rendered_map_path: Path,
+    output_path: Path,
+    *,
+    profile,
+    title_block_layout,
+    north_indicator_layout,
+    copyright_layout,
+) -> None:
+    map_image = Image.open(rendered_map_path).convert("RGB")
+    expected_size = (profile.map_frame_width_px, profile.map_frame_height_px)
+    if map_image.size != expected_size:
+        raise ToporamaError(
+            f"Rendered map size {map_image.size} does not match expected map frame {expected_size}."
+        )
+
+    page = Image.new("RGB", (profile.width_px, profile.height_px), "white")
+    page.paste(map_image, (profile.left_margin_px, profile.top_margin_px))
+    font = load_page_font(profile.dpi)
+    title_font = load_page_font(profile.dpi, scale_factor=1.2, min_size=16)
+    small_font = load_page_font(profile.dpi, scale_factor=0.65, min_size=9)
+    draw_title_block(page, title_block_layout, title_font=title_font, subtitle_font=font)
+    draw_north_indicator(page, north_indicator_layout, font=font)
+    draw_copyright_notice(page, copyright_layout, font=small_font)
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+
+    suffix = output_path.suffix.lower()
+    if suffix in {".jpg", ".jpeg"}:
+        page.save(output_path, format="JPEG", quality=95, dpi=(profile.dpi, profile.dpi))
+        return
+    if suffix == ".pdf":
+        page.save(output_path, format="PDF", resolution=profile.dpi)
+        return
+    raise ToporamaError(f"Unsupported output file extension {output_path.suffix}.")
+
+
+def render_map_artifact(
+    web_map_json: dict[str, object],
+    output_path: Path,
+    *,
+    profile,
+    compose_fn,
+    compose_kwargs: dict[str, object],
+) -> tuple[str, str]:
+    job_id = submit_export_job(web_map_json, output_format="jpg")
+    wait_for_job(job_id)
+    output_url = get_output_file_url(job_id)
+    with tempfile.TemporaryDirectory(prefix="toporama-print-") as tmp_dir:
+        rendered_map_path = Path(tmp_dir) / "rendered-map.jpg"
+        download_file(output_url, rendered_map_path)
+        compose_fn(
+            rendered_map_path,
+            output_path,
+            profile=profile,
+            **compose_kwargs,
+        )
+    return job_id, output_url
+
+
 def validate_output_path(output_path: Path, output_format: str) -> None:
     suffix = output_path.suffix.lower()
     if output_format == "jpg" and suffix not in {".jpg", ".jpeg"}:
@@ -483,6 +654,11 @@ def main() -> int:
         help="Optional GeoJSON file path containing a LineString or MultiLineString in standard GeoJSON lon/lat (EPSG:4326).",
     )
     parser.add_argument(
+        "--index-map",
+        action="store_true",
+        help="Generate a sibling 250K index-map artifact named *-index.<ext> alongside the main output.",
+    )
+    parser.add_argument(
         "--dry-run",
         action="store_true",
         help="Print the Web_Map_as_JSON payload instead of submitting the render job.",
@@ -500,6 +676,7 @@ def main() -> int:
             layer_id=resolved["layerId"],
         )
         render_extent = compute_render_extent(resolved, profile)
+        index_output_path = derive_index_output_path(output_path)
         font = load_page_font(profile.dpi)
         small_font = load_page_font(profile.dpi, scale_factor=0.65, min_size=9)
         line_overlay = None
@@ -517,6 +694,35 @@ def main() -> int:
             dpi=args.dpi,
             line_overlay=line_overlay,
         )
+        index_context_resolved = None
+        index_context_extent = None
+        index_title_block_layout = None
+        index_north_indicator_layout = None
+        index_web_map_json = None
+        index_aoi_overlay = None
+        if args.index_map:
+            index_context_resolved = derive_index_context_snrc(resolved)
+            index_context_extent = index_context_resolved["extent"]
+            index_aoi_overlay = build_aoi_overlay(render_extent)
+            title_font = load_page_font(profile.dpi, scale_factor=1.2, min_size=16)
+            index_title_block_layout = build_index_title_block_layout(
+                profile=profile,
+                title_text=resolved["name"] or resolved["identif"],
+                title_font=title_font,
+                subtitle_font=font,
+            )
+            index_north_indicator_layout = build_index_north_indicator_layout(
+                profile=profile,
+                font=font,
+                title_block_layout=index_title_block_layout,
+            )
+            index_web_map_json = build_web_map_json(
+                index_context_extent,
+                width=profile.map_frame_width_px,
+                height=profile.map_frame_height_px,
+                dpi=args.dpi,
+                overlay_layers=index_aoi_overlay.feature_collection_layers,
+            )
 
         if args.dry_run:
             dry_run_payload = {
@@ -531,6 +737,18 @@ def main() -> int:
             }
             if line_overlay is not None:
                 dry_run_payload["lineOverlay"] = line_overlay.as_dict()
+            if args.index_map:
+                dry_run_payload["indexMap"] = {
+                    "outputPath": str(index_output_path),
+                    "resolved": index_context_resolved,
+                    "contextExtent": index_context_extent,
+                    "aoiExtent": render_extent,
+                    "titleBlock": index_title_block_layout,
+                    "northIndicator": index_north_indicator_layout,
+                    "copyrightNotice": copyright_layout,
+                    "aoiOverlay": index_aoi_overlay.as_dict(),
+                    "webMap": index_web_map_json,
+                }
             print(
                 json.dumps(
                     dry_run_payload,
@@ -539,37 +757,53 @@ def main() -> int:
             )
             return 0
 
-        job_id = submit_export_job(web_map_json, output_format="jpg")
-        wait_for_job(job_id)
-        output_url = get_output_file_url(job_id)
-        with tempfile.TemporaryDirectory(prefix="toporama-print-") as tmp_dir:
-            rendered_map_path = Path(tmp_dir) / "rendered-map.jpg"
-            download_file(output_url, rendered_map_path)
-            compose_page(
-                rendered_map_path,
-                output_path,
+        job_id, output_url = render_map_artifact(
+            web_map_json,
+            output_path,
+            profile=profile,
+            compose_fn=compose_page,
+            compose_kwargs={
+                "utm_layout": utm_layout,
+                "scale_bar_layout": scale_bar_layout,
+                "north_indicator_layout": north_indicator_layout,
+                "copyright_layout": copyright_layout,
+            },
+        )
+        index_job_id = None
+        index_output_url = None
+        if args.index_map:
+            index_job_id, index_output_url = render_map_artifact(
+                index_web_map_json,
+                index_output_path,
                 profile=profile,
-                utm_layout=utm_layout,
-                scale_bar_layout=scale_bar_layout,
-                north_indicator_layout=north_indicator_layout,
-                copyright_layout=copyright_layout,
+                compose_fn=compose_index_page,
+                compose_kwargs={
+                    "title_block_layout": index_title_block_layout,
+                    "north_indicator_layout": index_north_indicator_layout,
+                    "copyright_layout": copyright_layout,
+                },
             )
     except ToporamaError as exc:
         parser.error(str(exc))
 
-    print(
-        json.dumps(
-            {
-                "snrc": resolved["identif"],
-                "name": resolved["name"],
-                "scaleDenominator": profile.scale_denominator,
-                "jobId": job_id,
-                "outputUrl": output_url,
-                "outputPath": str(output_path),
-            },
-            indent=2,
-        )
-    )
+    result_payload = {
+        "snrc": resolved["identif"],
+        "name": resolved["name"],
+        "scaleDenominator": profile.scale_denominator,
+        "jobId": job_id,
+        "outputUrl": output_url,
+        "outputPath": str(output_path),
+    }
+    if args.index_map:
+        result_payload["indexMap"] = {
+            "snrc": index_context_resolved["identif"],
+            "name": index_context_resolved["name"],
+            "jobId": index_job_id,
+            "outputUrl": index_output_url,
+            "outputPath": str(index_output_path),
+            "aoiExtent": render_extent,
+        }
+    print(json.dumps(result_payload, indent=2))
     return 0
 
 
