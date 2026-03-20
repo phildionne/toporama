@@ -12,10 +12,11 @@ This document stays aligned with the current repo state.
   - composite that render onto a full printable page for JPG and PDF output
   - use a shaded-relief Canada basemap at `15%` opacity under explicit Toporama thematic layers
   - omit the `vegetation` thematic layer from the default output style
-  - accept an optional GeoJSON line overlay in EPSG `3857` and render only the visible clipped portion on the final map
+  - accept an optional standard GeoJSON lon/lat line overlay in EPSG `4326` and render only the visible clipped portion on the final map
   - draw UTM ruler ticks in the bottom and left margins with suffix-only labels
   - draw a compact metric scale bar in the bottom-right margin
   - draw a north arrow in the top-right margin
+  - draw a small bilingual Crown copyright line in the bottom margin
 - Default print profile:
   - page canvas: `2400 x 3150 px`
   - DPI: `300`
@@ -26,7 +27,7 @@ This document stays aligned with the current repo state.
   - default scales:
     - `50K` sheet input -> `1:50,000`
     - `250K` sheet input -> `1:250,000`
-- The current quality gap is still layout fidelity. The page now includes UTM rulers, a metric scale bar, and a north arrow, but the title, date, and footer/copyright surround are not drawn yet.
+- The current quality gap is still layout fidelity. The page now includes UTM rulers, a metric scale bar, a north arrow, and a minimal bilingual copyright line, but the broader title/date/footer surround from the reference image is still not reproduced.
 
 ## Local setup
 
@@ -52,8 +53,8 @@ This document stays aligned with the current repo state.
 - `python scripts/snrc_resolver.py --snrc 031O/06 --json`
 - `python scripts/toporama_print.py --snrc 031O/06 --format jpg --output artifacts/031O-06.jpg`
 - `python scripts/toporama_print.py --snrc 031O/06 --format pdf --output artifacts/031O-06.pdf`
-- `python scripts/toporama_print.py --snrc 031O/06 --line-geojson fixtures/sample_line_3857.geojson --format jpg --output /tmp/toporama-line-check.jpg`
-- `python scripts/toporama_print.py --snrc 031O/06 --line-geojson fixtures/sample_line_3857.geojson --format pdf --output /tmp/toporama-line-check.pdf`
+- `python scripts/toporama_print.py --snrc 031O/06 --line-geojson example.geojson --format jpg --output /tmp/toporama-line-check.jpg`
+- `python scripts/toporama_print.py --snrc 031O/06 --line-geojson example.geojson --format pdf --output /tmp/toporama-line-check.pdf`
 
 ## Demo or acceptance recipes
 
@@ -66,7 +67,7 @@ This document stays aligned with the current repo state.
 - Inspect the fixed-scale profile:
   - `python scripts/toporama_print.py --snrc 031O/06 --format jpg --output /tmp/out.jpg --dry-run`
 - Inspect the optional line overlay payload:
-  - `python scripts/toporama_print.py --snrc 031O/06 --line-geojson fixtures/sample_line_3857.geojson --format jpg --output /tmp/toporama-line-dryrun.jpg --dry-run`
+  - `python scripts/toporama_print.py --snrc 031O/06 --line-geojson example.geojson --format jpg --output /tmp/toporama-line-dryrun.jpg --dry-run`
 - Compare [`artifacts/031O-06.jpg`](/Users/pdionne/Dev/toporama/artifacts/031O-06.jpg) against [`example.jpg`](/Users/pdionne/Dev/toporama/example.jpg) to judge remaining layout work.
 
 ## Repo structure overview
@@ -82,16 +83,16 @@ This document stays aligned with the current repo state.
 - [`scripts/toporama_common.py`](/Users/pdionne/Dev/toporama/scripts/toporama_common.py): shared HTTP, SNRC, and GPServer helpers
 - [`research/endpoints.md`](/Users/pdionne/Dev/toporama/research/endpoints.md): endpoint contract summary
 - [`research/print-flow.md`](/Users/pdionne/Dev/toporama/research/print-flow.md): reproducible render flow notes
+- [`example.geojson`](/Users/pdionne/Dev/toporama/example.geojson): canonical sample GeoJSON overlay in standard lon/lat coordinates
 - [`fixtures/snrc_samples.json`](/Users/pdionne/Dev/toporama/fixtures/snrc_samples.json): stable SNRC fixtures
 - [`fixtures/expected_extents.json`](/Users/pdionne/Dev/toporama/fixtures/expected_extents.json): expected official extents
-- [`fixtures/sample_line_3857.geojson`](/Users/pdionne/Dev/toporama/fixtures/sample_line_3857.geojson): sample EPSG `3857` line overlay fixture
 - [`artifacts/031O-06.jpg`](/Users/pdionne/Dev/toporama/artifacts/031O-06.jpg): generated sample JPG
 - [`artifacts/031O-06.pdf`](/Users/pdionne/Dev/toporama/artifacts/031O-06.pdf): generated sample PDF
 
 ## High-level data or file format notes
 
 - Primary input format: SNRC sheet identifier string, for example `031O/06`.
-- Optional overlay input format: GeoJSON `LineString` or `MultiLineString` in EPSG `3857`, accepted as a raw geometry, `Feature`, or `FeatureCollection`.
+- Optional overlay input format: standard GeoJSON `LineString` or `MultiLineString` in EPSG `4326`, accepted as a raw geometry, `Feature`, or `FeatureCollection`.
 - Upstream extent source: `BaseMaps/NTS_SNRC/MapServer`
 - Upstream render source: `GPtools/NRCanPrintingTools/GPServer/Export Web Map`
 - Current output model:
@@ -122,6 +123,7 @@ This document stays aligned with the current repo state.
   - ruler ticks stay outside the map frame and do not draw interior grid lines
   - bottom-right metric scale bar with scale text
   - top-right north arrow
+  - bottom margin bilingual copyright notice: `© Ressources naturelles Canada / Natural Resources Canada`
 - Current scale behavior:
   - `031O/06` defaults to `1:50,000`
   - `031O` defaults to `1:250,000`

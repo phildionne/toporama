@@ -73,7 +73,7 @@ The `Imprimer la carte` path appears to be a higher-level layout flow layered on
   - renders only the inner map frame through `MAP_ONLY`
   - composites the render onto a `2400 x 3150 @ 300 DPI` page
 - The local CLI can optionally inject a user-supplied GeoJSON line overlay into the `Web_Map_as_JSON` payload before the GPServer render.
-  - accepted input CRS: EPSG `3857`
+  - accepted input CRS: EPSG `4326`
   - accepted geometry types: `LineString`, `MultiLineString`
   - supported wrappers: raw geometry, `Feature`, `FeatureCollection`
   - render behavior: transform to EPSG `3978`, clip to the fixed-scale render extent, and serialize into ArcGIS `featureCollection` operational layers
@@ -100,6 +100,7 @@ The `Imprimer la carte` path appears to be a higher-level layout flow layered on
   - bottom margin: UTM easting comb ruler
   - left margin: UTM northing comb ruler
   - bottom-right margin: compact metric scale bar plus scale text
+  - bottom margin: small bilingual Crown copyright line
   - labels use suffix-only kilometer values after stripping the common leading digits on each axis
   - rulers are aligned to UTM grid intersections on the map-frame edges but do not extend grid lines into the map interior
 - Default composed-page profile:
