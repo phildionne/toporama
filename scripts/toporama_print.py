@@ -37,10 +37,16 @@ SCALE_BAR_CONFIG = {
         "unit_label": "km",
     },
 }
+CROWN_COPYRIGHT_TEXT = "© Ressources naturelles Canada / Natural Resources Canada"
 
 
-def load_page_font(dpi: int) -> ImageFont.ImageFont | ImageFont.FreeTypeFont:
-    font_size = max(12, int(round(dpi / 18)))
+def load_page_font(
+    dpi: int,
+    *,
+    scale_factor: float = 1.0,
+    min_size: int = 12,
+) -> ImageFont.ImageFont | ImageFont.FreeTypeFont:
+    font_size = max(min_size, int(round((dpi / 18) * scale_factor)))
     font_candidates = [
         "DejaVuSans.ttf",
         "/System/Library/Fonts/Supplemental/Arial.ttf",
@@ -326,6 +332,26 @@ def build_north_indicator_layout(*, profile, font) -> dict[str, object]:
     }
 
 
+def build_copyright_layout(*, profile, font) -> dict[str, object]:
+    draw = ImageDraw.Draw(Image.new("RGB", (1, 1), "white"))
+    text_bbox = draw.textbbox((0, 0), CROWN_COPYRIGHT_TEXT, font=font)
+    text_width = text_bbox[2] - text_bbox[0]
+    text_height = text_bbox[3] - text_bbox[1]
+    bottom_padding = max(4, int(round(profile.dpi * 0.015)))
+    text_x = (profile.width_px - text_width) / 2
+    text_y = profile.height_px - text_height - bottom_padding
+    return {
+        "text": CROWN_COPYRIGHT_TEXT,
+        "textPosition": [text_x, text_y],
+        "boundingBox": {
+            "left": text_x,
+            "top": text_y,
+            "right": text_x + text_width,
+            "bottom": text_y + text_height,
+        },
+    }
+
+
 def draw_utm_rulers(page: Image.Image, utm_layout: dict[str, object], *, font) -> None:
     draw = ImageDraw.Draw(page)
     line_width = max(1, int(round(page.width / 2400)))
@@ -382,6 +408,16 @@ def draw_scale_bar(page: Image.Image, scale_bar_layout: dict[str, object], *, fo
             draw.text(tuple(tick["textPosition"]), tick["drawnLabel"], fill="black", font=font)
 
 
+def draw_copyright_notice(page: Image.Image, copyright_layout: dict[str, object], *, font) -> None:
+    draw = ImageDraw.Draw(page)
+    draw.text(
+        tuple(copyright_layout["textPosition"]),
+        copyright_layout["text"],
+        fill="black",
+        font=font,
+    )
+
+
 def compose_page(
     rendered_map_path: Path,
     output_path: Path,
@@ -390,6 +426,7 @@ def compose_page(
     utm_layout,
     scale_bar_layout,
     north_indicator_layout,
+    copyright_layout,
 ) -> None:
     map_image = Image.open(rendered_map_path).convert("RGB")
     expected_size = (profile.map_frame_width_px, profile.map_frame_height_px)
@@ -401,9 +438,11 @@ def compose_page(
     page = Image.new("RGB", (profile.width_px, profile.height_px), "white")
     page.paste(map_image, (profile.left_margin_px, profile.top_margin_px))
     font = load_page_font(profile.dpi)
+    small_font = load_page_font(profile.dpi, scale_factor=0.65, min_size=9)
     draw_north_indicator(page, north_indicator_layout, font=font)
     draw_utm_rulers(page, utm_layout, font=font)
     draw_scale_bar(page, scale_bar_layout, font=font)
+    draw_copyright_notice(page, copyright_layout, font=small_font)
     output_path.parent.mkdir(parents=True, exist_ok=True)
 
     suffix = output_path.suffix.lower()
@@ -441,7 +480,7 @@ def main() -> int:
     parser.add_argument("--dpi", type=int, default=300, help="Render DPI.")
     parser.add_argument(
         "--line-geojson",
-        help="Optional GeoJSON file path containing a LineString or MultiLineString in EPSG:3857.",
+        help="Optional GeoJSON file path containing a LineString or MultiLineString in standard GeoJSON lon/lat (EPSG:4326).",
     )
     parser.add_argument(
         "--dry-run",
@@ -462,6 +501,7 @@ def main() -> int:
         )
         render_extent = compute_render_extent(resolved, profile)
         font = load_page_font(profile.dpi)
+        small_font = load_page_font(profile.dpi, scale_factor=0.65, min_size=9)
         line_overlay = None
         if args.line_geojson:
             line_overlay = build_line_overlay(Path(args.line_geojson).resolve(), render_extent)
@@ -469,6 +509,7 @@ def main() -> int:
         utm_layout = build_utm_ruler_layout(utm_rulers, profile=profile, font=font)
         scale_bar_layout = build_scale_bar_layout(profile=profile, font=font, utm_layout=utm_layout)
         north_indicator_layout = build_north_indicator_layout(profile=profile, font=font)
+        copyright_layout = build_copyright_layout(profile=profile, font=small_font)
         web_map_json = build_web_map_json(
             render_extent,
             width=profile.map_frame_width_px,
@@ -485,6 +526,7 @@ def main() -> int:
                 "utmRulers": utm_layout,
                 "scaleBar": scale_bar_layout,
                 "northIndicator": north_indicator_layout,
+                "copyrightNotice": copyright_layout,
                 "webMap": web_map_json,
             }
             if line_overlay is not None:
@@ -510,6 +552,7 @@ def main() -> int:
                 utm_layout=utm_layout,
                 scale_bar_layout=scale_bar_layout,
                 north_indicator_layout=north_indicator_layout,
+                copyright_layout=copyright_layout,
             )
     except ToporamaError as exc:
         parser.error(str(exc))
