@@ -1,0 +1,97 @@
+# Toporama Print Generator Documentation
+
+This document stays aligned with the current repo state.
+
+## What this project is
+
+- This repo is a working geospatial reverse-engineering project.
+- The target outcome is a local toolchain that takes an SNRC id such as `031O/06` and emits a printable Toporama-style map image or PDF.
+- The current implementation can:
+  - resolve official SNRC extents through the `NTS_SNRC` ArcGIS service
+  - render a fixed-scale inner map frame through the `NRCanPrintingTools` GPServer
+  - composite that render onto a full printable page for JPG and PDF output
+- Default print profile:
+  - page canvas: `2400 x 3150 px`
+  - DPI: `300`
+  - map frame: `2100 x 2700 px`
+  - margins: `150 px` left, `150 px` right, `150 px` top, `300 px` bottom
+  - default scales:
+    - `50K` sheet input -> `1:50,000`
+    - `250K` sheet input -> `1:250,000`
+- The current quality gap is still layout fidelity. The blank margins reserve space for future scale bar, title, and footer work, but those page surround elements are not drawn yet.
+
+## Local setup
+
+- Current requirements:
+  - a shell environment
+  - Python 3
+- The current implementation depends on Pillow (`PIL`).
+- One-command local start:
+  - `python scripts/toporama_print.py --snrc 031O/06 --format jpg --output artifacts/031O-06.jpg`
+
+## Verification commands
+
+- `test -f prompt.md`
+- `test -f plans.md`
+- `test -f implement.md`
+- `test -f documentation.md`
+- `test -d scripts`
+- `test -d research`
+- `test -d fixtures`
+- `test -d artifacts`
+- `python scripts/probe_toporama_endpoints.py --help`
+- `python scripts/snrc_resolver.py --snrc 031O/06 --json`
+- `python scripts/toporama_print.py --snrc 031O/06 --format jpg --output artifacts/031O-06.jpg`
+- `python scripts/toporama_print.py --snrc 031O/06 --format pdf --output artifacts/031O-06.pdf`
+
+## Demo or acceptance recipes
+
+- Resolve the example input:
+  - `python scripts/snrc_resolver.py --snrc 031O/06 --json`
+- Generate a JPG artifact:
+  - `python scripts/toporama_print.py --snrc 031O/06 --format jpg --output artifacts/031O-06.jpg`
+- Generate a PDF artifact:
+  - `python scripts/toporama_print.py --snrc 031O/06 --format pdf --output artifacts/031O-06.pdf`
+- Inspect the fixed-scale profile:
+  - `python scripts/toporama_print.py --snrc 031O/06 --format jpg --output /tmp/out.jpg --dry-run`
+- Compare [`artifacts/031O-06.jpg`](/Users/pdionne/Dev/toporama/artifacts/031O-06.jpg) against [`example.jpg`](/Users/pdionne/Dev/toporama/example.jpg) to judge remaining layout work.
+
+## Repo structure overview
+
+- [`prompt.md`](/Users/pdionne/Dev/toporama/prompt.md): mission brief and hard requirements
+- [`plans.md`](/Users/pdionne/Dev/toporama/plans.md): execution plan, validation checklist, and decision log
+- [`implement.md`](/Users/pdionne/Dev/toporama/implement.md): execution contract for future implementation passes
+- [`documentation.md`](/Users/pdionne/Dev/toporama/documentation.md): operator-facing runbook
+- [`example.jpg`](/Users/pdionne/Dev/toporama/example.jpg): reference output to match
+- [`scripts/probe_toporama_endpoints.py`](/Users/pdionne/Dev/toporama/scripts/probe_toporama_endpoints.py): summarizes the upstream Toporama, SNRC, and print services
+- [`scripts/snrc_resolver.py`](/Users/pdionne/Dev/toporama/scripts/snrc_resolver.py): resolves SNRC ids to official extents
+- [`scripts/toporama_print.py`](/Users/pdionne/Dev/toporama/scripts/toporama_print.py): generates JPG or PDF artifacts from an SNRC id
+- [`scripts/toporama_common.py`](/Users/pdionne/Dev/toporama/scripts/toporama_common.py): shared HTTP, SNRC, and GPServer helpers
+- [`research/endpoints.md`](/Users/pdionne/Dev/toporama/research/endpoints.md): endpoint contract summary
+- [`research/print-flow.md`](/Users/pdionne/Dev/toporama/research/print-flow.md): reproducible render flow notes
+- [`fixtures/snrc_samples.json`](/Users/pdionne/Dev/toporama/fixtures/snrc_samples.json): stable SNRC fixtures
+- [`fixtures/expected_extents.json`](/Users/pdionne/Dev/toporama/fixtures/expected_extents.json): expected official extents
+- [`artifacts/031O-06.jpg`](/Users/pdionne/Dev/toporama/artifacts/031O-06.jpg): generated sample JPG
+- [`artifacts/031O-06.pdf`](/Users/pdionne/Dev/toporama/artifacts/031O-06.pdf): generated sample PDF
+
+## High-level data or file format notes
+
+- Primary input format: SNRC sheet identifier string, for example `031O/06`.
+- Upstream extent source: `BaseMaps/NTS_SNRC/MapServer`
+- Upstream render source: `GPtools/NRCanPrintingTools/GPServer/Export Web Map`
+- Current output model:
+  - compute a fixed-scale render extent from the SNRC sheet center
+  - render only the inner map frame through the GPServer
+  - composite onto a full printable page
+- Current scale behavior:
+  - `031O/06` defaults to `1:50,000`
+  - `031O` defaults to `1:250,000`
+- Current outputs are full-page `2400 x 3150 @ 300 DPI` JPGs and single-page `8 x 10.5 in` PDFs.
+
+## Troubleshooting
+
+- If these docs drift from reality, update [`plans.md`](/Users/pdionne/Dev/toporama/plans.md) first and then sync this file.
+- If the repo needs to be re-scaffolded, rerun the long-horizon bootstrap script with `--overwrite`, then reapply the project-specific content.
+- If Python fails with certificate verification errors against `geoappext.nrcan.gc.ca`, note that the current implementation already uses an explicit SSL context workaround in [`toporama_common.py`](/Users/pdionne/Dev/toporama/scripts/toporama_common.py).
+- If stronger parity with the reference image is required, the next enhancement area is the print surround: scale bar, date, copyright footer, and possibly north arrow.
+- If a user overrides `--width`, `--height`, or `--dpi`, the script keeps the physical margins fixed in inches and recomputes the inner map frame and scale coverage.
