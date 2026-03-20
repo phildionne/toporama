@@ -30,6 +30,31 @@ The live viewer sent a payload with these key components:
 - `exportOptions.outputSize`: the live viewer used `[996, 600]`
 - `exportOptions.dpi`: the live viewer used `96`
 
+## Style controls discovered in the live config
+
+The Toporama viewer config exposes the exact style controls needed for the current renderer defaults:
+
+- Shaded-relief basemap:
+  - id: `34ad6a2c-2bcf-bd20-111f-ce0421f62a53`
+  - title: `CBME_CBCE_HS_RO_3978`
+  - url: `https://maps-cartes.services.geo.ca/server2_serveur2/rest/services/BaseMaps/CBME_CBCE_HS_RO_3978/MapServer`
+- Geometry basemap:
+  - id: `62e7429b-b08a-9325-45dd-4fbff4f67858`
+  - title: `CBMT_CBCT_GEOM_3978`
+- Toporama thematic WMS layers exposed individually:
+  - `toponymie`
+  - `frontieres`
+  - `reseau_routier`
+  - `reseau_ferroviaire`
+  - `reseau_aeronautique`
+  - `constructions`
+  - `hypsographie`
+  - `relief_formes`
+  - `hydrographie`
+  - `agglomeration`
+  - `limites`
+  - `vegetation`
+
 ## Printable HTML flow
 
 The `Imprimer la carte` path appears to be a higher-level layout flow layered on top of the same GPServer:
@@ -47,6 +72,28 @@ The `Imprimer la carte` path appears to be a higher-level layout flow layered on
   - computes a fixed-scale extent from the SNRC sheet center
   - renders only the inner map frame through `MAP_ONLY`
   - composites the render onto a `2400 x 3150 @ 300 DPI` page
+- The local CLI now renders an explicit Toporama thematic layer stack instead of the composite `SCW-Toporama` layer so individual themes can be controlled.
+- Current default style:
+  - basemap: `CBME_CBCE_HS_RO_3978`
+  - basemap opacity: `0.15`
+  - included Toporama layers:
+    - `toponymie`
+    - `frontieres`
+    - `reseau_routier`
+    - `reseau_ferroviaire`
+    - `reseau_aeronautique`
+    - `constructions`
+    - `hypsographie`
+    - `relief_formes`
+    - `hydrographie`
+    - `agglomeration`
+    - `limites`
+  - omitted Toporama layer: `vegetation`
+- Current default page furniture:
+  - bottom margin: UTM easting comb ruler
+  - left margin: UTM northing comb ruler
+  - labels use suffix-only kilometer values after stripping the common leading digits on each axis
+  - rulers are aligned to UTM grid intersections on the map-frame edges but do not extend grid lines into the map interior
 - Default composed-page profile:
   - page: `2400 x 3150 px`
   - margins: `150 / 150 / 150 / 300 px`

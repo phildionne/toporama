@@ -7,11 +7,12 @@ import json
 import tempfile
 from pathlib import Path
 
-from PIL import Image
+from PIL import Image, ImageDraw, ImageFont
 
 from toporama_common import (
     ToporamaError,
     build_print_profile,
+    build_utm_rulers,
     build_web_map_json,
     compute_render_extent,
     download_file,
@@ -22,7 +23,133 @@ from toporama_common import (
 )
 
 
-def compose_page(rendered_map_path: Path, output_path: Path, *, profile) -> None:
+def load_page_font(dpi: int) -> ImageFont.ImageFont | ImageFont.FreeTypeFont:
+    font_size = max(12, int(round(dpi / 18)))
+    font_candidates = [
+        "DejaVuSans.ttf",
+        "/System/Library/Fonts/Supplemental/Arial.ttf",
+        "/System/Library/Fonts/Supplemental/Tahoma.ttf",
+        "/System/Library/Fonts/SFNS.ttf",
+    ]
+    for candidate in font_candidates:
+        try:
+            return ImageFont.truetype(candidate, font_size)
+        except OSError:
+            continue
+    return ImageFont.load_default()
+
+
+def build_utm_ruler_layout(utm_rulers, *, profile, font) -> dict[str, object]:
+    scratch = Image.new("RGB", (1, 1), "white")
+    draw = ImageDraw.Draw(scratch)
+    map_left = profile.left_margin_px
+    map_top = profile.top_margin_px
+    map_right = profile.left_margin_px + profile.map_frame_width_px
+    map_bottom = profile.top_margin_px + profile.map_frame_height_px
+    baseline_offset = max(12, int(round(profile.dpi * 0.08)))
+    bottom_baseline_y = map_bottom + baseline_offset
+    left_baseline_x = map_left - baseline_offset
+    tick_inset = 3
+    label_padding = max(6, int(round(profile.dpi * 0.02)))
+    overlap_padding = max(8, int(round(profile.dpi * 0.025)))
+
+    bottom_ticks: list[dict[str, object]] = []
+    last_right = float("-inf")
+    for tick in sorted(utm_rulers.bottom_ticks, key=lambda item: item.position_px):
+        label = tick.label
+        text_bbox = draw.textbbox((0, 0), label, font=font)
+        text_width = text_bbox[2] - text_bbox[0]
+        text_height = text_bbox[3] - text_bbox[1]
+        text_x = tick.position_px - text_width / 2
+        text_y = bottom_baseline_y + label_padding
+        drawn_label = label
+        if text_x < 0 or text_x + text_width > profile.width_px or text_x < last_right + overlap_padding:
+            drawn_label = None
+        else:
+            last_right = text_x + text_width
+        bottom_ticks.append(
+            {
+                "valueMeters": tick.value_m,
+                "valueKilometers": tick.value_km,
+                "positionPx": tick.position_px,
+                "label": tick.label,
+                "drawnLabel": drawn_label,
+                "tickStart": [tick.position_px, map_bottom + tick_inset],
+                "tickEnd": [tick.position_px, bottom_baseline_y],
+                "textPosition": [text_x, text_y],
+                "textSize": [text_width, text_height],
+            }
+        )
+
+    left_ticks: list[dict[str, object]] = []
+    last_bottom = float("-inf")
+    for tick in sorted(utm_rulers.left_ticks, key=lambda item: item.position_px):
+        label = tick.label
+        text_bbox = draw.textbbox((0, 0), label, font=font)
+        text_width = text_bbox[2] - text_bbox[0]
+        text_height = text_bbox[3] - text_bbox[1]
+        intended_text_x = left_baseline_x - label_padding - text_width
+        text_x = max(2, intended_text_x)
+        text_y = tick.position_px - text_height / 2
+        drawn_label = label
+        if (
+            text_y < 0
+            or text_y + text_height > profile.height_px
+            or text_y < last_bottom + overlap_padding
+            or text_x + text_width > left_baseline_x - label_padding
+        ):
+            drawn_label = None
+        else:
+            last_bottom = text_y + text_height
+        left_ticks.append(
+            {
+                "valueMeters": tick.value_m,
+                "valueKilometers": tick.value_km,
+                "positionPx": tick.position_px,
+                "label": tick.label,
+                "drawnLabel": drawn_label,
+                "tickStart": [map_left - tick_inset, tick.position_px],
+                "tickEnd": [left_baseline_x, tick.position_px],
+                "textPosition": [text_x, text_y],
+                "textSize": [text_width, text_height],
+            }
+        )
+
+    return {
+        "crs": utm_rulers.as_dict()["crs"],
+        "tickIntervalMeters": utm_rulers.tick_interval_m,
+        "fontSizePx": getattr(font, "size", None),
+        "bottom": {
+            "baseline": [[map_left, bottom_baseline_y], [map_right, bottom_baseline_y]],
+            "ticks": bottom_ticks,
+        },
+        "left": {
+            "baseline": [[left_baseline_x, map_top], [left_baseline_x, map_bottom]],
+            "ticks": left_ticks,
+        },
+    }
+
+
+def draw_utm_rulers(page: Image.Image, utm_layout: dict[str, object], *, font) -> None:
+    draw = ImageDraw.Draw(page)
+    line_width = max(1, int(round(page.width / 2400)))
+    bottom = utm_layout["bottom"]
+    left = utm_layout["left"]
+    draw.line([tuple(bottom["baseline"][0]), tuple(bottom["baseline"][1])], fill="black", width=line_width)
+    draw.line([tuple(left["baseline"][0]), tuple(left["baseline"][1])], fill="black", width=line_width)
+
+    for tick in bottom["ticks"]:
+        draw.line([tuple(tick["tickStart"]), tuple(tick["tickEnd"])], fill="black", width=line_width)
+        if tick["drawnLabel"]:
+            draw.text(tuple(tick["textPosition"]), tick["drawnLabel"], fill="black", font=font)
+
+    for tick in left["ticks"]:
+        draw.line([tuple(tick["tickStart"]), tuple(tick["tickEnd"])], fill="black", width=line_width)
+        if tick["drawnLabel"]:
+            draw.text(tuple(tick["textPosition"]), tick["drawnLabel"], fill="black", font=font)
+
+
+def compose_page(rendered_map_path: Path, output_path: Path, *, profile, utm_layout) -> None:
     map_image = Image.open(rendered_map_path).convert("RGB")
     expected_size = (profile.map_frame_width_px, profile.map_frame_height_px)
     if map_image.size != expected_size:
@@ -32,6 +159,8 @@ def compose_page(rendered_map_path: Path, output_path: Path, *, profile) -> None
 
     page = Image.new("RGB", (profile.width_px, profile.height_px), "white")
     page.paste(map_image, (profile.left_margin_px, profile.top_margin_px))
+    font = load_page_font(profile.dpi)
+    draw_utm_rulers(page, utm_layout, font=font)
     output_path.parent.mkdir(parents=True, exist_ok=True)
 
     suffix = output_path.suffix.lower()
@@ -85,6 +214,8 @@ def main() -> int:
             layer_id=resolved["layerId"],
         )
         render_extent = compute_render_extent(resolved, profile)
+        utm_rulers = build_utm_rulers(render_extent, profile)
+        utm_layout = build_utm_ruler_layout(utm_rulers, profile=profile, font=load_page_font(profile.dpi))
         web_map_json = build_web_map_json(
             render_extent,
             width=profile.map_frame_width_px,
@@ -99,6 +230,7 @@ def main() -> int:
                         "resolved": resolved,
                         "printProfile": profile.as_dict(),
                         "renderExtent": render_extent,
+                        "utmRulers": utm_layout,
                         "webMap": web_map_json,
                     },
                     indent=2,
@@ -112,7 +244,7 @@ def main() -> int:
         with tempfile.TemporaryDirectory(prefix="toporama-print-") as tmp_dir:
             rendered_map_path = Path(tmp_dir) / "rendered-map.jpg"
             download_file(output_url, rendered_map_path)
-            compose_page(rendered_map_path, output_path, profile=profile)
+            compose_page(rendered_map_path, output_path, profile=profile, utm_layout=utm_layout)
     except ToporamaError as exc:
         parser.error(str(exc))
 

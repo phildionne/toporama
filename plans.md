@@ -33,6 +33,8 @@ Final validation sweep:
 - [x] `test -f documentation.md`
 - [x] `python scripts/toporama_print.py --snrc 031O/06 --format jpg --output artifacts/031O-06.jpg`
 - [x] `python scripts/toporama_print.py --snrc 031O/06 --format pdf --output artifacts/031O-06.pdf`
+- [x] `python scripts/toporama_print.py --snrc 031O/06 --format jpg --output /tmp/toporama-style-check.jpg --dry-run`
+- [x] `python scripts/toporama_print.py --snrc 031O/06 --format jpg --output /tmp/toporama-utm-check.jpg --dry-run`
 
 ## Milestones
 
@@ -244,3 +246,5 @@ Verification commands:
 - 2026-03-20: Added an unverified SSL context in the Python client because the local Python trust store rejected the NRCan print host while the browser and `curl -k` succeeded. This is a pragmatic compatibility fix for the current environment.
 - 2026-03-20: Switched the default output model to a fixed-scale composed page. The GPServer now renders only the inner map frame, and the CLI composites that render onto a full `2400 x 3150 @ 300 DPI` page with reserved margins.
 - 2026-03-20: Fixed-scale defaults are now decision-complete: `50K -> 1:50,000`, `250K -> 1:250,000`, centered on the official SNRC extent center, with physical margins held constant when width, height, or DPI are overridden.
+- 2026-03-20: Switched the default visual style from the geometry basemap plus composite `SCW-Toporama` layer to the shaded-relief basemap `CBME_CBCE_HS_RO_3978` at `15%` opacity plus an explicit Toporama thematic layer list with `vegetation` omitted.
+- 2026-03-20: Added default UTM page rulers in the bottom and left margins. They use a center-derived UTM zone, align ticks to grid intersections on the map-frame edges, and label only the changing kilometer suffix digits.

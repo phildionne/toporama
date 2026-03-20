@@ -10,11 +10,16 @@ This document stays aligned with the current repo state.
   - resolve official SNRC extents through the `NTS_SNRC` ArcGIS service
   - render a fixed-scale inner map frame through the `NRCanPrintingTools` GPServer
   - composite that render onto a full printable page for JPG and PDF output
+  - use a shaded-relief Canada basemap at `15%` opacity under explicit Toporama thematic layers
+  - omit the `vegetation` thematic layer from the default output style
+  - draw UTM ruler ticks in the bottom and left margins with suffix-only labels
 - Default print profile:
   - page canvas: `2400 x 3150 px`
   - DPI: `300`
   - map frame: `2100 x 2700 px`
   - margins: `150 px` left, `150 px` right, `150 px` top, `300 px` bottom
+  - default basemap: `CBME_CBCE_HS_RO_3978` at `15%` opacity
+  - default Toporama style: explicit thematic WMS layers with `vegetation` removed
   - default scales:
     - `50K` sheet input -> `1:50,000`
     - `250K` sheet input -> `1:250,000`
@@ -26,6 +31,7 @@ This document stays aligned with the current repo state.
   - a shell environment
   - Python 3
 - The current implementation depends on Pillow (`PIL`).
+- The current implementation depends on `pyproj` for UTM ruler projection.
 - One-command local start:
   - `python scripts/toporama_print.py --snrc 031O/06 --format jpg --output artifacts/031O-06.jpg`
 
@@ -83,6 +89,27 @@ This document stays aligned with the current repo state.
   - compute a fixed-scale render extent from the SNRC sheet center
   - render only the inner map frame through the GPServer
   - composite onto a full printable page
+  - draw margin-only UTM rulers after composition
+- Current default layer model:
+  - basemap: `CBME_CBCE_HS_RO_3978` at `15%` opacity
+  - Toporama WMS thematic layers:
+    - `toponymie`
+    - `frontieres`
+    - `reseau_routier`
+    - `reseau_ferroviaire`
+    - `reseau_aeronautique`
+    - `constructions`
+    - `hypsographie`
+    - `relief_formes`
+    - `hydrographie`
+    - `agglomeration`
+    - `limites`
+  - omitted layer: `vegetation`
+- Current default page furniture:
+  - bottom UTM easting ruler in the bottom margin
+  - left UTM northing ruler in the left margin
+  - labels show only the changing kilometer suffix digits
+  - ruler ticks stay outside the map frame and do not draw interior grid lines
 - Current scale behavior:
   - `031O/06` defaults to `1:50,000`
   - `031O` defaults to `1:250,000`

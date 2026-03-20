@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 import re
 import ssl
 import time
@@ -13,6 +14,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from pyproj import Transformer
+
 
 SNRC_SERVICE_URL = (
     "https://maps-cartes.services.geo.ca/server2_serveur2/rest/services/BaseMaps/NTS_SNRC/MapServer"
@@ -22,10 +25,25 @@ PRINT_SERVICE_URL = (
 )
 TOPORAMA_CONFIG_URL = "https://atlas.gc.ca/toporama/fr/config-toporama-fra-min.json"
 TOPORAMA_WMS_URL = "https://maps.geogratis.gc.ca/wms/toporama_fr"
-TOPORAMA_WMS_LAYER = "SCW-Toporama"
+TOPORAMA_BASEMAP_ID = "34ad6a2c-2bcf-bd20-111f-ce0421f62a53"
+TOPORAMA_BASEMAP_TITLE = "CBME_CBCE_HS_RO_3978"
 TOPORAMA_BASEMAP_URL = (
-    "https://maps-cartes.services.geo.ca/server2_serveur2/rest/services/BaseMaps/CBMT_CBCT_GEOM_3978/MapServer"
+    "https://maps-cartes.services.geo.ca/server2_serveur2/rest/services/BaseMaps/CBME_CBCE_HS_RO_3978/MapServer"
 )
+TOPORAMA_BASEMAP_OPACITY = 0.15
+TOPORAMA_THEME_LAYERS = [
+    "toponymie",
+    "frontieres",
+    "reseau_routier",
+    "reseau_ferroviaire",
+    "reseau_aeronautique",
+    "constructions",
+    "hypsographie",
+    "relief_formes",
+    "hydrographie",
+    "agglomeration",
+    "limites",
+]
 SPATIAL_REFERENCE = {"wkid": 3978}
 SSL_CONTEXT = ssl._create_unverified_context()
 INCH_TO_METERS = 0.0254
@@ -37,6 +55,11 @@ SCALE_BY_LAYER_ID = {
     2: 250000,
     3: 50000,
 }
+UTM_TICK_INTERVAL_BY_SCALE = {
+    50000: 1000,
+    250000: 10000,
+}
+UTM_SAMPLE_COUNT = 257
 
 
 class ToporamaError(RuntimeError):
@@ -92,6 +115,48 @@ class PrintProfile:
                 "width": self.ground_width_m,
                 "height": self.ground_height_m,
             },
+        }
+
+
+@dataclass(frozen=True)
+class UTMRulerTick:
+    value_m: int
+    value_km: int
+    position_px: float
+    label: str
+
+    def as_dict(self) -> dict[str, Any]:
+        return {
+            "valueMeters": self.value_m,
+            "valueKilometers": self.value_km,
+            "positionPx": self.position_px,
+            "label": self.label,
+        }
+
+
+@dataclass(frozen=True)
+class UTMRulers:
+    zone: int
+    hemisphere: str
+    epsg: int
+    center_lon: float
+    center_lat: float
+    tick_interval_m: int
+    bottom_ticks: tuple[UTMRulerTick, ...]
+    left_ticks: tuple[UTMRulerTick, ...]
+
+    def as_dict(self) -> dict[str, Any]:
+        return {
+            "crs": {
+                "zone": self.zone,
+                "hemisphere": self.hemisphere,
+                "epsg": self.epsg,
+                "centerLon": self.center_lon,
+                "centerLat": self.center_lat,
+            },
+            "tickIntervalMeters": self.tick_interval_m,
+            "bottom": [tick.as_dict() for tick in self.bottom_ticks],
+            "left": [tick.as_dict() for tick in self.left_ticks],
         }
 
 
@@ -258,6 +323,159 @@ def compute_render_extent(resolved_snrc: dict[str, Any], profile: PrintProfile) 
     }
 
 
+def utm_tick_interval_for_scale(scale_denominator: int) -> int:
+    try:
+        return UTM_TICK_INTERVAL_BY_SCALE[scale_denominator]
+    except KeyError as exc:
+        raise ToporamaError(
+            f"No default UTM tick interval configured for scale 1:{scale_denominator}."
+        ) from exc
+
+
+def derive_utm_crs(extent: dict[str, Any]) -> dict[str, float | int | str]:
+    center_x = (extent["xmin"] + extent["xmax"]) / 2
+    center_y = (extent["ymin"] + extent["ymax"]) / 2
+    lon_lat_transformer = Transformer.from_crs(3978, 4326, always_xy=True)
+    center_lon, center_lat = lon_lat_transformer.transform(center_x, center_y)
+    zone = max(1, min(60, int(math.floor((center_lon + 180.0) / 6.0)) + 1))
+    hemisphere = "N" if center_lat >= 0 else "S"
+    epsg = 32600 + zone if hemisphere == "N" else 32700 + zone
+    return {
+        "zone": zone,
+        "hemisphere": hemisphere,
+        "epsg": epsg,
+        "centerLon": center_lon,
+        "centerLat": center_lat,
+    }
+
+
+def _sample_boundary(
+    extent: dict[str, Any],
+    *,
+    edge: str,
+    transformer: Transformer,
+) -> list[dict[str, float]]:
+    if edge not in {"bottom", "left"}:
+        raise ToporamaError(f"Unsupported edge {edge}.")
+
+    xmin = extent["xmin"]
+    xmax = extent["xmax"]
+    ymin = extent["ymin"]
+    ymax = extent["ymax"]
+    samples: list[dict[str, float]] = []
+    for index in range(UTM_SAMPLE_COUNT):
+        fraction = index / (UTM_SAMPLE_COUNT - 1)
+        if edge == "bottom":
+            x_3978 = xmin + (xmax - xmin) * fraction
+            y_3978 = ymin
+        else:
+            x_3978 = xmin
+            y_3978 = ymax - (ymax - ymin) * fraction
+        easting, northing = transformer.transform(x_3978, y_3978)
+        samples.append(
+            {
+                "fraction": fraction,
+                "easting": easting,
+                "northing": northing,
+            }
+        )
+    return samples
+
+
+def _collect_axis_ticks(
+    samples: list[dict[str, float]],
+    *,
+    axis_key: str,
+    interval_m: int,
+) -> list[tuple[int, float]]:
+    seen: dict[int, float] = {}
+    for left_sample, right_sample in zip(samples, samples[1:]):
+        left_value = left_sample[axis_key]
+        right_value = right_sample[axis_key]
+        if math.isclose(left_value, right_value):
+            continue
+
+        low = min(left_value, right_value)
+        high = max(left_value, right_value)
+        next_value = math.ceil((low - 1e-9) / interval_m) * interval_m
+        while next_value <= high + 1e-9:
+            tick_value = int(round(next_value))
+            if tick_value not in seen:
+                segment_fraction = (next_value - left_value) / (right_value - left_value)
+                if -1e-9 <= segment_fraction <= 1 + 1e-9:
+                    page_fraction = left_sample["fraction"] + segment_fraction * (
+                        right_sample["fraction"] - left_sample["fraction"]
+                    )
+                    seen[tick_value] = page_fraction
+            next_value += interval_m
+    return sorted(seen.items())
+
+
+def _suffix_labels(values_km: list[int]) -> list[str]:
+    texts = [str(value) for value in values_km]
+    if not texts:
+        return []
+    common_prefix = texts[0]
+    for text in texts[1:]:
+        prefix_length = 0
+        max_prefix = min(len(common_prefix), len(text))
+        while prefix_length < max_prefix and common_prefix[prefix_length] == text[prefix_length]:
+            prefix_length += 1
+        common_prefix = common_prefix[:prefix_length]
+        if not common_prefix:
+            break
+    suffixes = [text[len(common_prefix) :] for text in texts]
+    if any(not suffix for suffix in suffixes):
+        return texts
+    return suffixes
+
+
+def build_utm_rulers(extent: dict[str, Any], profile: PrintProfile) -> UTMRulers:
+    utm_crs = derive_utm_crs(extent)
+    tick_interval_m = utm_tick_interval_for_scale(profile.scale_denominator)
+    transformer = Transformer.from_crs(3978, utm_crs["epsg"], always_xy=True)
+
+    bottom_samples = _sample_boundary(extent, edge="bottom", transformer=transformer)
+    left_samples = _sample_boundary(extent, edge="left", transformer=transformer)
+    bottom_ticks_raw = _collect_axis_ticks(bottom_samples, axis_key="easting", interval_m=tick_interval_m)
+    left_ticks_raw = _collect_axis_ticks(left_samples, axis_key="northing", interval_m=tick_interval_m)
+
+    bottom_values_km = [value_m // 1000 for value_m, _ in bottom_ticks_raw]
+    left_values_km = [value_m // 1000 for value_m, _ in left_ticks_raw]
+    bottom_labels = _suffix_labels(bottom_values_km)
+    left_labels = _suffix_labels(left_values_km)
+
+    bottom_ticks = tuple(
+        UTMRulerTick(
+            value_m=value_m,
+            value_km=value_m // 1000,
+            position_px=profile.left_margin_px + fraction * profile.map_frame_width_px,
+            label=label,
+        )
+        for (value_m, fraction), label in zip(bottom_ticks_raw, bottom_labels)
+    )
+    left_ticks = tuple(
+        UTMRulerTick(
+            value_m=value_m,
+            value_km=value_m // 1000,
+            position_px=profile.top_margin_px + fraction * profile.map_frame_height_px,
+            label=label,
+        )
+        for (value_m, fraction), label in zip(left_ticks_raw, left_labels)
+    )
+
+    return UTMRulers(
+        zone=int(utm_crs["zone"]),
+        hemisphere=str(utm_crs["hemisphere"]),
+        epsg=int(utm_crs["epsg"]),
+        center_lon=float(utm_crs["centerLon"]),
+        center_lat=float(utm_crs["centerLat"]),
+        tick_interval_m=tick_interval_m,
+        bottom_ticks=bottom_ticks,
+        left_ticks=left_ticks,
+    )
+
+
 def build_web_map_json(extent: dict[str, Any], *, width: int, height: int, dpi: int) -> dict[str, Any]:
     return {
         "mapOptions": {
@@ -273,9 +491,9 @@ def build_web_map_json(extent: dict[str, Any], *, width: int, height: int, dpi: 
         },
         "operationalLayers": [
             {
-                "id": "62e7429b-b08a-9325-45dd-4fbff4f67858",
-                "title": "CBMT_CBCT_GEOM_3978",
-                "opacity": 1,
+                "id": TOPORAMA_BASEMAP_ID,
+                "title": TOPORAMA_BASEMAP_TITLE,
+                "opacity": TOPORAMA_BASEMAP_OPACITY,
                 "minScale": 60000000,
                 "maxScale": 12500,
                 "url": TOPORAMA_BASEMAP_URL,
@@ -290,7 +508,7 @@ def build_web_map_json(extent: dict[str, Any], *, width: int, height: int, dpi: 
                 "type": "wms",
                 "version": "1.3.0",
                 "transparentBackground": True,
-                "visibleLayers": [TOPORAMA_WMS_LAYER],
+                "visibleLayers": TOPORAMA_THEME_LAYERS,
             },
             {
                 "id": "gcviz-symbol",
