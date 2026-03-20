@@ -72,6 +72,12 @@ The `Imprimer la carte` path appears to be a higher-level layout flow layered on
   - computes a fixed-scale extent from the SNRC sheet center
   - renders only the inner map frame through `MAP_ONLY`
   - composites the render onto a `2400 x 3150 @ 300 DPI` page
+- The local CLI can optionally inject a user-supplied GeoJSON line overlay into the `Web_Map_as_JSON` payload before the GPServer render.
+  - accepted input CRS: EPSG `3857`
+  - accepted geometry types: `LineString`, `MultiLineString`
+  - supported wrappers: raw geometry, `Feature`, `FeatureCollection`
+  - render behavior: transform to EPSG `3978`, clip to the fixed-scale render extent, and serialize into ArcGIS `featureCollection` operational layers
+  - style: stacked halo/core graphics layers with a white `6 px` stroke under a red `3 px` stroke
 - The local CLI now renders an explicit Toporama thematic layer stack instead of the composite `SCW-Toporama` layer so individual themes can be controlled.
 - Current default style:
   - basemap: `CBME_CBCE_HS_RO_3978`
@@ -90,8 +96,10 @@ The `Imprimer la carte` path appears to be a higher-level layout flow layered on
     - `limites`
   - omitted Toporama layer: `vegetation`
 - Current default page furniture:
+  - top-right margin: north arrow
   - bottom margin: UTM easting comb ruler
   - left margin: UTM northing comb ruler
+  - bottom-right margin: compact metric scale bar plus scale text
   - labels use suffix-only kilometer values after stripping the common leading digits on each axis
   - rulers are aligned to UTM grid intersections on the map-frame edges but do not extend grid lines into the map interior
 - Default composed-page profile:
@@ -101,4 +109,6 @@ The `Imprimer la carte` path appears to be a higher-level layout flow layered on
   - scale defaults:
     - 50K sheet -> `1:50,000`
     - 250K sheet -> `1:250,000`
+- Overlay diagnostics:
+  - `--dry-run` now emits a `lineOverlay` section with source path, accepted source geometry types, input/transformed/clipped part counts, EPSG `3978` bounding boxes, and whether the overlay was injected into the web map payload
 - Treat the printable HTML/layout flow as an enhancement path if the blank reserved margins need to be populated with scale bar, footer, date, or title elements.

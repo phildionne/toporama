@@ -35,6 +35,8 @@ Final validation sweep:
 - [x] `python scripts/toporama_print.py --snrc 031O/06 --format pdf --output artifacts/031O-06.pdf`
 - [x] `python scripts/toporama_print.py --snrc 031O/06 --format jpg --output /tmp/toporama-style-check.jpg --dry-run`
 - [x] `python scripts/toporama_print.py --snrc 031O/06 --format jpg --output /tmp/toporama-utm-check.jpg --dry-run`
+- [x] `python scripts/toporama_print.py --snrc 031O/06 --format jpg --output /tmp/toporama-scale-check.jpg --dry-run`
+- [x] `python scripts/toporama_print.py --snrc 031O/06 --format jpg --output /tmp/toporama-north-check.jpg --dry-run`
 
 ## Milestones
 
@@ -248,3 +250,7 @@ Verification commands:
 - 2026-03-20: Fixed-scale defaults are now decision-complete: `50K -> 1:50,000`, `250K -> 1:250,000`, centered on the official SNRC extent center, with physical margins held constant when width, height, or DPI are overridden.
 - 2026-03-20: Switched the default visual style from the geometry basemap plus composite `SCW-Toporama` layer to the shaded-relief basemap `CBME_CBCE_HS_RO_3978` at `15%` opacity plus an explicit Toporama thematic layer list with `vegetation` omitted.
 - 2026-03-20: Added default UTM page rulers in the bottom and left margins. They use a center-derived UTM zone, align ticks to grid intersections on the map-frame edges, and label only the changing kilometer suffix digits.
+- 2026-03-20: Added a default bottom-right metric scale bar derived from the fixed print scale. It stays in the reserved bottom margin and is rendered for both JPG and PDF outputs.
+- 2026-03-20: Added a default north arrow in the top-right margin so the composed page now includes the primary directional cue without changing map geometry.
+- 2026-03-20: Added an optional `--line-geojson` overlay input. The CLI accepts EPSG `3857` GeoJSON `LineString` and `MultiLineString` geometries, transforms them into EPSG `3978`, clips them to the fixed-scale render extent, and injects them into the ArcGIS `featureCollection` operational layers as a white-halo/red-core line overlay.
+- 2026-03-20: Verified the overlay path with `fixtures/sample_line_3857.geojson` against the live GPServer for both JPG and PDF output. The render preserved page geometry and drew only the visible clipped portion of the line.

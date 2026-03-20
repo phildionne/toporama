@@ -1,0 +1,20 @@
+{
+  "type": "FeatureCollection",
+  "features": [
+    {
+      "type": "Feature",
+      "properties": {
+        "name": "sample-line"
+      },
+      "geometry": {
+        "type": "LineString",
+        "coordinates": [
+          [-8389036.826, 5992821.574],
+          [-8381244.462, 5999391.278],
+          [-8372338.903, 6005965.964],
+          [-8363433.343, 6012545.641]
+        ]
+      }
+    }
+  ]
+}

@@ -11,6 +11,7 @@ from PIL import Image, ImageDraw, ImageFont
 
 from toporama_common import (
     ToporamaError,
+    build_line_overlay,
     build_print_profile,
     build_utm_rulers,
     build_web_map_json,
@@ -21,6 +22,21 @@ from toporama_common import (
     submit_export_job,
     wait_for_job,
 )
+
+SCALE_BAR_CONFIG = {
+    50000: {
+        "span_m": 2000,
+        "subdivision_m": 500,
+        "labeled_values_m": (0, 500, 1000, 1500, 2000),
+        "unit_label": "km",
+    },
+    250000: {
+        "span_m": 10000,
+        "subdivision_m": 1000,
+        "labeled_values_m": (0, 5000, 10000),
+        "unit_label": "km",
+    },
+}
 
 
 def load_page_font(dpi: int) -> ImageFont.ImageFont | ImageFont.FreeTypeFont:
@@ -37,6 +53,24 @@ def load_page_font(dpi: int) -> ImageFont.ImageFont | ImageFont.FreeTypeFont:
         except OSError:
             continue
     return ImageFont.load_default()
+
+
+def scale_bar_config_for_scale(scale_denominator: int) -> dict[str, object]:
+    try:
+        return SCALE_BAR_CONFIG[scale_denominator]
+    except KeyError as exc:
+        raise ToporamaError(f"No default scale bar configured for scale 1:{scale_denominator}.") from exc
+
+
+def format_scale_label(distance_m: int, *, unit_label: str) -> str:
+    if distance_m == 0:
+        return "0"
+    distance_km = distance_m / 1000
+    if distance_km.is_integer():
+        text = str(int(distance_km))
+    else:
+        text = f"{distance_km:.1f}".rstrip("0").rstrip(".")
+    return f"{text} {unit_label}" if unit_label else text
 
 
 def build_utm_ruler_layout(utm_rulers, *, profile, font) -> dict[str, object]:
@@ -130,6 +164,168 @@ def build_utm_ruler_layout(utm_rulers, *, profile, font) -> dict[str, object]:
     }
 
 
+def build_scale_bar_layout(*, profile, font, utm_layout) -> dict[str, object]:
+    draw = ImageDraw.Draw(Image.new("RGB", (1, 1), "white"))
+    config = scale_bar_config_for_scale(profile.scale_denominator)
+    pixels_per_meter = profile.map_frame_width_px / profile.ground_width_m
+    preferred_bar_width = pixels_per_meter * config["span_m"]
+    label_padding = max(6, int(round(profile.dpi * 0.02)))
+    edge_padding = max(18, int(round(profile.dpi * 0.06)))
+    baseline_y = profile.height_px - max(36, int(round(profile.dpi * 0.12)))
+    tick_height = max(18, int(round(profile.dpi * 0.07)))
+    scale_text = f"1:{profile.scale_denominator:,}"
+    scale_bbox = draw.textbbox((0, 0), scale_text, font=font)
+    scale_text_width = scale_bbox[2] - scale_bbox[0]
+    scale_text_height = scale_bbox[3] - scale_bbox[1]
+
+    label_widths: dict[int, int] = {}
+    label_heights: dict[int, int] = {}
+    label_texts: dict[int, str] = {}
+    for value_m in config["labeled_values_m"]:
+        if value_m == max(config["labeled_values_m"]):
+            label = format_scale_label(value_m, unit_label=config["unit_label"])
+        else:
+            label = format_scale_label(value_m, unit_label="")
+        bbox = draw.textbbox((0, 0), label, font=font)
+        label_widths[value_m] = bbox[2] - bbox[0]
+        label_heights[value_m] = bbox[3] - bbox[1]
+        label_texts[value_m] = label
+
+    left_limit = profile.left_margin_px + int(round(profile.map_frame_width_px * 0.55))
+    right_limit = profile.width_px - edge_padding
+    available_width = max(160, right_limit - left_limit - edge_padding)
+    bar_width = min(preferred_bar_width, available_width - scale_text_width - label_padding * 2)
+    if bar_width <= 0:
+        bar_width = min(preferred_bar_width, max(120, available_width * 0.6))
+
+    bar_start_x = right_limit - bar_width
+    bar_end_x = right_limit
+    text_x = bar_start_x - label_padding - scale_text_width
+    if text_x < left_limit:
+        bar_start_x = left_limit + scale_text_width + label_padding * 2
+        bar_end_x = bar_start_x + bar_width
+        if bar_end_x > right_limit:
+            bar_end_x = right_limit
+            bar_start_x = max(left_limit + scale_text_width + label_padding * 2, bar_end_x - bar_width)
+            bar_width = bar_end_x - bar_start_x
+        text_x = max(left_limit, bar_start_x - label_padding - scale_text_width)
+
+    scale_text_y = baseline_y - tick_height - label_padding - scale_text_height
+    label_y = baseline_y + label_padding
+    subdivision_count = int(config["span_m"] // config["subdivision_m"])
+    pixels_per_subdivision = bar_width / subdivision_count if subdivision_count else 0
+
+    labeled_values = list(config["labeled_values_m"])
+    drawn_labels: set[int] = set(labeled_values)
+    endpoint_values = {0, max(labeled_values)}
+    while True:
+        previous_right = float("-inf")
+        overlap_found = None
+        for value_m in labeled_values:
+            if value_m not in drawn_labels:
+                continue
+            label = label_texts[value_m]
+            label_width = label_widths[value_m]
+            text_x_for_tick = bar_start_x + (value_m / config["span_m"]) * bar_width - label_width / 2
+            if value_m not in endpoint_values and (
+                text_x_for_tick < bar_start_x - 2 or text_x_for_tick + label_width > bar_end_x + 2
+            ):
+                overlap_found = value_m
+                break
+            if text_x_for_tick < previous_right + label_padding:
+                overlap_found = value_m
+                break
+            previous_right = text_x_for_tick + label_width
+        if overlap_found is None:
+            break
+        removable = [value for value in labeled_values if value not in {0, max(labeled_values)} and value in drawn_labels]
+        if not removable:
+            break
+        candidate = min(removable, key=lambda value: abs(value - config["span_m"] / 2))
+        drawn_labels.remove(candidate)
+
+    ticks = []
+    for step in range(subdivision_count + 1):
+        value_m = step * config["subdivision_m"]
+        x = bar_start_x + step * pixels_per_subdivision
+        label = label_texts.get(value_m)
+        drawn_label = label if value_m in drawn_labels else None
+        label_width = label_widths.get(value_m, 0)
+        ticks.append(
+            {
+                "valueMeters": value_m,
+                "positionPx": x,
+                "tickStart": [x, baseline_y - tick_height],
+                "tickEnd": [x, baseline_y],
+                "label": label,
+                "drawnLabel": drawn_label,
+                "textPosition": [x - label_width / 2, label_y],
+            }
+        )
+
+    return {
+        "scaleText": scale_text,
+        "scaleTextPosition": [text_x, scale_text_y],
+        "baseline": [[bar_start_x, baseline_y], [bar_end_x, baseline_y]],
+        "boundingBox": {
+            "left": min(text_x, bar_start_x),
+            "top": min(scale_text_y, baseline_y - tick_height),
+            "right": bar_end_x,
+            "bottom": label_y + max(label_heights.values(), default=0),
+        },
+        "pixelsPerMeter": pixels_per_meter,
+        "config": {
+            "spanMeters": config["span_m"],
+            "subdivisionMeters": config["subdivision_m"],
+            "unitLabel": config["unit_label"],
+            "preferredBarWidthPx": preferred_bar_width,
+            "barWidthPx": bar_width,
+        },
+        "ticks": ticks,
+    }
+
+
+def build_north_indicator_layout(*, profile, font) -> dict[str, object]:
+    draw = ImageDraw.Draw(Image.new("RGB", (1, 1), "white"))
+    edge_padding = max(12, int(round(profile.dpi * 0.04)))
+    right_margin_left = profile.left_margin_px + profile.map_frame_width_px
+    left_bound = right_margin_left + edge_padding
+    right_bound = profile.width_px - edge_padding
+    top_bound = edge_padding
+    bottom_bound = profile.top_margin_px - edge_padding
+    center_x = (left_bound + right_bound) / 2
+
+    north_label = "N"
+    north_bbox = draw.textbbox((0, 0), north_label, font=font)
+    north_width = north_bbox[2] - north_bbox[0]
+    north_height = north_bbox[3] - north_bbox[1]
+    north_text_x = center_x - north_width / 2
+    north_text_y = top_bound
+
+    arrow_tip_y = north_text_y + north_height + max(6, int(round(profile.dpi * 0.02)))
+    arrow_tail_y = bottom_bound
+    shaft_top_y = arrow_tip_y + max(10, int(round(profile.dpi * 0.035)))
+    head_half_width = max(8, int(round(profile.dpi * 0.03)))
+    head_base_y = shaft_top_y
+
+    return {
+        "label": north_label,
+        "textPosition": [north_text_x, north_text_y],
+        "shaft": [[center_x, shaft_top_y], [center_x, arrow_tail_y]],
+        "head": [
+            [center_x, arrow_tip_y],
+            [center_x - head_half_width, head_base_y],
+            [center_x + head_half_width, head_base_y],
+        ],
+        "boundingBox": {
+            "left": center_x - head_half_width,
+            "top": north_text_y,
+            "right": center_x + head_half_width,
+            "bottom": arrow_tail_y,
+        },
+    }
+
+
 def draw_utm_rulers(page: Image.Image, utm_layout: dict[str, object], *, font) -> None:
     draw = ImageDraw.Draw(page)
     line_width = max(1, int(round(page.width / 2400)))
@@ -149,7 +345,52 @@ def draw_utm_rulers(page: Image.Image, utm_layout: dict[str, object], *, font) -
             draw.text(tuple(tick["textPosition"]), tick["drawnLabel"], fill="black", font=font)
 
 
-def compose_page(rendered_map_path: Path, output_path: Path, *, profile, utm_layout) -> None:
+def draw_north_indicator(page: Image.Image, north_indicator_layout: dict[str, object], *, font) -> None:
+    draw = ImageDraw.Draw(page)
+    line_width = max(1, int(round(page.width / 2400)))
+    draw.text(
+        tuple(north_indicator_layout["textPosition"]),
+        north_indicator_layout["label"],
+        fill="black",
+        font=font,
+    )
+    draw.line(
+        [tuple(north_indicator_layout["shaft"][0]), tuple(north_indicator_layout["shaft"][1])],
+        fill="black",
+        width=line_width,
+    )
+    draw.polygon([tuple(point) for point in north_indicator_layout["head"]], fill="black")
+
+
+def draw_scale_bar(page: Image.Image, scale_bar_layout: dict[str, object], *, font) -> None:
+    draw = ImageDraw.Draw(page)
+    line_width = max(1, int(round(page.width / 2400)))
+    draw.line(
+        [tuple(scale_bar_layout["baseline"][0]), tuple(scale_bar_layout["baseline"][1])],
+        fill="black",
+        width=line_width,
+    )
+    draw.text(
+        tuple(scale_bar_layout["scaleTextPosition"]),
+        scale_bar_layout["scaleText"],
+        fill="black",
+        font=font,
+    )
+    for tick in scale_bar_layout["ticks"]:
+        draw.line([tuple(tick["tickStart"]), tuple(tick["tickEnd"])], fill="black", width=line_width)
+        if tick["drawnLabel"]:
+            draw.text(tuple(tick["textPosition"]), tick["drawnLabel"], fill="black", font=font)
+
+
+def compose_page(
+    rendered_map_path: Path,
+    output_path: Path,
+    *,
+    profile,
+    utm_layout,
+    scale_bar_layout,
+    north_indicator_layout,
+) -> None:
     map_image = Image.open(rendered_map_path).convert("RGB")
     expected_size = (profile.map_frame_width_px, profile.map_frame_height_px)
     if map_image.size != expected_size:
@@ -160,7 +401,9 @@ def compose_page(rendered_map_path: Path, output_path: Path, *, profile, utm_lay
     page = Image.new("RGB", (profile.width_px, profile.height_px), "white")
     page.paste(map_image, (profile.left_margin_px, profile.top_margin_px))
     font = load_page_font(profile.dpi)
+    draw_north_indicator(page, north_indicator_layout, font=font)
     draw_utm_rulers(page, utm_layout, font=font)
+    draw_scale_bar(page, scale_bar_layout, font=font)
     output_path.parent.mkdir(parents=True, exist_ok=True)
 
     suffix = output_path.suffix.lower()
@@ -197,6 +440,10 @@ def main() -> int:
     parser.add_argument("--height", type=int, default=3150, help="Map height in pixels.")
     parser.add_argument("--dpi", type=int, default=300, help="Render DPI.")
     parser.add_argument(
+        "--line-geojson",
+        help="Optional GeoJSON file path containing a LineString or MultiLineString in EPSG:3857.",
+    )
+    parser.add_argument(
         "--dry-run",
         action="store_true",
         help="Print the Web_Map_as_JSON payload instead of submitting the render job.",
@@ -214,25 +461,37 @@ def main() -> int:
             layer_id=resolved["layerId"],
         )
         render_extent = compute_render_extent(resolved, profile)
+        font = load_page_font(profile.dpi)
+        line_overlay = None
+        if args.line_geojson:
+            line_overlay = build_line_overlay(Path(args.line_geojson).resolve(), render_extent)
         utm_rulers = build_utm_rulers(render_extent, profile)
-        utm_layout = build_utm_ruler_layout(utm_rulers, profile=profile, font=load_page_font(profile.dpi))
+        utm_layout = build_utm_ruler_layout(utm_rulers, profile=profile, font=font)
+        scale_bar_layout = build_scale_bar_layout(profile=profile, font=font, utm_layout=utm_layout)
+        north_indicator_layout = build_north_indicator_layout(profile=profile, font=font)
         web_map_json = build_web_map_json(
             render_extent,
             width=profile.map_frame_width_px,
             height=profile.map_frame_height_px,
             dpi=args.dpi,
+            line_overlay=line_overlay,
         )
 
         if args.dry_run:
+            dry_run_payload = {
+                "resolved": resolved,
+                "printProfile": profile.as_dict(),
+                "renderExtent": render_extent,
+                "utmRulers": utm_layout,
+                "scaleBar": scale_bar_layout,
+                "northIndicator": north_indicator_layout,
+                "webMap": web_map_json,
+            }
+            if line_overlay is not None:
+                dry_run_payload["lineOverlay"] = line_overlay.as_dict()
             print(
                 json.dumps(
-                    {
-                        "resolved": resolved,
-                        "printProfile": profile.as_dict(),
-                        "renderExtent": render_extent,
-                        "utmRulers": utm_layout,
-                        "webMap": web_map_json,
-                    },
+                    dry_run_payload,
                     indent=2,
                 )
             )
@@ -244,7 +503,14 @@ def main() -> int:
         with tempfile.TemporaryDirectory(prefix="toporama-print-") as tmp_dir:
             rendered_map_path = Path(tmp_dir) / "rendered-map.jpg"
             download_file(output_url, rendered_map_path)
-            compose_page(rendered_map_path, output_path, profile=profile, utm_layout=utm_layout)
+            compose_page(
+                rendered_map_path,
+                output_path,
+                profile=profile,
+                utm_layout=utm_layout,
+                scale_bar_layout=scale_bar_layout,
+                north_indicator_layout=north_indicator_layout,
+            )
     except ToporamaError as exc:
         parser.error(str(exc))
 
