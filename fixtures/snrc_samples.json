@@ -1,0 +1,14 @@
+[
+  {
+    "input": "031O/06",
+    "normalized": "031O06",
+    "layerId": 3,
+    "name": "LAC DUPLESSIS"
+  },
+  {
+    "input": "031O",
+    "normalized": "031O",
+    "layerId": 2,
+    "name": "LAC KEMPT"
+  }
+]
