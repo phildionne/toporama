@@ -23,10 +23,11 @@ def build_parser() -> argparse.ArgumentParser:
     render_parser.add_argument(
         "--format",
         required=True,
-        choices=["jpg", "pdf"],
+        choices=["jpg", "pdf", "svg"],
         help=(
             "Output format. JPG yields a composited raster page, "
-            "PDF yields a single-page composited PDF."
+            "PDF yields a single-page composited PDF, and SVG yields "
+            "an editable vector-oriented page."
         ),
     )
     render_parser.add_argument("--output", required=True, help="Destination file path.")

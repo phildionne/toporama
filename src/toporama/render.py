@@ -29,7 +29,9 @@ from toporama.page import (
     build_scale_bar_layout,
     build_utm_ruler_layout,
     compose_index_page,
+    compose_index_svg_page,
     compose_page,
+    compose_svg_page,
     derive_index_output_path,
     load_page_font,
 )
@@ -118,14 +120,16 @@ def render_map_artifact(
     output_path: Path,
     *,
     profile,
+    remote_output_format: str,
+    remote_file_extension: str,
     compose_fn,
     compose_kwargs: dict[str, object],
 ) -> tuple[str, str]:
-    job_id = submit_export_job(web_map_json, output_format="jpg")
+    job_id = submit_export_job(web_map_json, output_format=remote_output_format)
     wait_for_job(job_id)
     output_url = get_output_file_url(job_id)
     with tempfile.TemporaryDirectory(prefix="toporama-print-") as tmp_dir:
-        rendered_map_path = Path(tmp_dir) / "rendered-map.jpg"
+        rendered_map_path = Path(tmp_dir) / f"rendered-map.{remote_file_extension}"
         download_file(output_url, rendered_map_path)
         compose_fn(
             rendered_map_path,
@@ -142,6 +146,8 @@ def validate_output_path(output_path: Path, output_format: str) -> None:
         raise ToporamaError("JPG output requires a .jpg or .jpeg output path.")
     if output_format == "pdf" and suffix != ".pdf":
         raise ToporamaError("PDF output requires a .pdf output path.")
+    if output_format == "svg" and suffix != ".svg":
+        raise ToporamaError("SVG output requires a .svg output path.")
 
 
 def render_command(
@@ -214,6 +220,10 @@ def render_command(
 
     if dry_run:
         payload: dict[str, Any] = {
+            "output": {
+                "format": output_format,
+                "path": str(output_path),
+            },
             "resolved": resolved,
             "printProfile": profile.as_dict(),
             "renderExtent": render_extent,
@@ -228,6 +238,7 @@ def render_command(
         if index_map:
             payload["indexMap"] = {
                 "outputPath": str(index_output_path),
+                "outputFormat": output_format,
                 "resolved": index_context_resolved,
                 "contextExtent": index_context_extent,
                 "aoiExtent": render_extent,
@@ -239,18 +250,36 @@ def render_command(
             }
         return payload
 
-    job_id, output_url = render_map_artifact(
-        web_map_json,
-        output_path,
-        profile=profile,
-        compose_fn=compose_page,
-        compose_kwargs={
-            "utm_layout": utm_layout,
-            "scale_bar_layout": scale_bar_layout,
-            "north_indicator_layout": north_indicator_layout,
-            "copyright_layout": copyright_layout,
-        },
-    )
+    if output_format == "svg":
+        job_id, output_url = render_map_artifact(
+            web_map_json,
+            output_path,
+            profile=profile,
+            remote_output_format="svg",
+            remote_file_extension="svg",
+            compose_fn=compose_svg_page,
+            compose_kwargs={
+                "utm_layout": utm_layout,
+                "scale_bar_layout": scale_bar_layout,
+                "north_indicator_layout": north_indicator_layout,
+                "copyright_layout": copyright_layout,
+            },
+        )
+    else:
+        job_id, output_url = render_map_artifact(
+            web_map_json,
+            output_path,
+            profile=profile,
+            remote_output_format="jpg",
+            remote_file_extension="jpg",
+            compose_fn=compose_page,
+            compose_kwargs={
+                "utm_layout": utm_layout,
+                "scale_bar_layout": scale_bar_layout,
+                "north_indicator_layout": north_indicator_layout,
+                "copyright_layout": copyright_layout,
+            },
+        )
 
     result_payload: dict[str, Any] = {
         "snrc": resolved["identif"],
@@ -262,17 +291,34 @@ def render_command(
     }
 
     if index_map:
-        index_job_id, index_output_url = render_map_artifact(
-            index_web_map_json,
-            index_output_path,
-            profile=profile,
-            compose_fn=compose_index_page,
-            compose_kwargs={
-                "title_block_layout": index_title_block_layout,
-                "north_indicator_layout": index_north_indicator_layout,
-                "copyright_layout": copyright_layout,
-            },
-        )
+        if output_format == "svg":
+            index_job_id, index_output_url = render_map_artifact(
+                index_web_map_json,
+                index_output_path,
+                profile=profile,
+                remote_output_format="svg",
+                remote_file_extension="svg",
+                compose_fn=compose_index_svg_page,
+                compose_kwargs={
+                    "title_block_layout": index_title_block_layout,
+                    "north_indicator_layout": index_north_indicator_layout,
+                    "copyright_layout": copyright_layout,
+                },
+            )
+        else:
+            index_job_id, index_output_url = render_map_artifact(
+                index_web_map_json,
+                index_output_path,
+                profile=profile,
+                remote_output_format="jpg",
+                remote_file_extension="jpg",
+                compose_fn=compose_index_page,
+                compose_kwargs={
+                    "title_block_layout": index_title_block_layout,
+                    "north_indicator_layout": index_north_indicator_layout,
+                    "copyright_layout": copyright_layout,
+                },
+            )
         result_payload["indexMap"] = {
             "snrc": index_context_resolved["identif"],
             "name": index_context_resolved["name"],
