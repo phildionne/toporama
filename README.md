@@ -8,6 +8,7 @@ The current public surface is the CLI. Internal Python modules may change betwee
 
 - Resolve official SNRC extents from NRCan services
 - Render Toporama-style JPG or PDF outputs through the official NRCan print service
+- Render SVG outputs for vector-oriented post-editing workflows
 - Compose printable pages with UTM rulers, a metric scale bar, a north arrow, and a copyright notice
 - Accept optional GeoJSON line overlays in lon/lat (`EPSG:4326`)
 - Emit optional `-index` companion maps for 250K context
@@ -25,6 +26,7 @@ The current public surface is the CLI. Internal Python modules may change betwee
 uv sync --dev
 uv run toporama resolve --snrc 031O/06 --json
 uv run toporama render --snrc 031O/06 --format jpg --output output/031O-06.jpg
+uv run toporama render --snrc 031O/06 --format svg --output output/031O-06.svg
 ```
 
 To inspect the assembled payload without submitting a render job:
@@ -50,6 +52,7 @@ uv run toporama render \
 ## Commands
 
 - `uv run toporama render`: render a printable JPG or PDF artifact
+- `uv run toporama render --format svg`: render an editable vector-oriented SVG artifact
 - `uv run toporama resolve`: resolve an SNRC id to official geometry and extent
 - `uv run toporama probe`: inspect upstream service capabilities
 
