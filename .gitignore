@@ -1,3 +1,15 @@
 .DS_Store
 __pycache__/
 *.pyc
+.pytest_cache/
+.ruff_cache/
+.venv/
+dist/
+build/
+htmlcov/
+coverage.xml
+.coverage
+*.egg-info/
+output/
+tmp/
+.python-version
