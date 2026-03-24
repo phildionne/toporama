@@ -67,9 +67,9 @@ def test_cli_render_dry_run_smoke(monkeypatch, capsys, tmp_path):
                 "--snrc",
                 "031O/06",
                 "--format",
-                "jpg",
+                "svg",
                 "--output",
-                str(tmp_path / "out.jpg"),
+                str(tmp_path / "out.svg"),
                 "--dry-run",
             ]
         )

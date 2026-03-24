@@ -15,6 +15,7 @@ def test_submit_export_job_uses_job_id(monkeypatch):
     monkeypatch.setattr("toporama.client.fetch_json", lambda *args, **kwargs: {"jobId": "abc123"})
 
     assert submit_export_job({"mapOptions": {}}, output_format="jpg") == "abc123"
+    assert submit_export_job({"mapOptions": {}}, output_format="svg") == "abc123"
 
 
 def test_wait_for_job_polls_until_success(monkeypatch):
@@ -55,7 +56,7 @@ def test_probe_services_summary_shapes_data(monkeypatch):
         if "Export%20Web%20Map" in url:
             return {
                 "parameters": [
-                    {"name": "Format", "choiceList": ["JPG", "PDF"]},
+                    {"name": "Format", "choiceList": ["JPG", "PDF", "SVG"]},
                     {"name": "Layout_Template", "choiceList": ["MAP_ONLY"]},
                 ]
             }
@@ -72,4 +73,5 @@ def test_probe_services_summary_shapes_data(monkeypatch):
 
     assert summary["mapSpatialReference"]["wkid"] == 3978
     assert "JPG" in summary["printFormats"]
+    assert "SVG" in summary["printFormats"]
     assert len(summary["snrcLayers"]) == 2
